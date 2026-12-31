@@ -219,7 +219,14 @@ static int c_main(int argc, char **argv)
         spec.image = SELF; spec.args = args; spec.env = 0;
         spec.stdin = 0; spec.stdout = 0; spec.stderr = 0; spec.cwd = 0;
         if (TaskStart(&spec, &t) == ERR_OK && TaskWaitAsync(t, 0, &f) == ERR_OK) {
-            check("future await -> child code 7", Await(f, &ex) == ERR_OK && ex.code == 7);
+            err_t e3 = Await(f, &ex);
+            stream_t oo;
+            StreamStdout(&oo);
+            Print(oo, "    await err="); PrintNum(oo, (unsigned long long)e3);
+            Print(oo, " code="); PrintNum(oo, ex.code);
+            Print(oo, "\n");
+            StreamClose(oo);
+            check("future await -> child code 7", e3 == ERR_OK && ex.code == 7);
         } else {
             check("future await -> child code 7", 0);
         }
