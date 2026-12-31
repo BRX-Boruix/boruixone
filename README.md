@@ -24,6 +24,7 @@ BORUIX 原生 API SDK —— 对象 / 句柄 / 动词。设计见 docs 仓 `docs
 | `examples/selftest` | Rust 机内自测（22 项） |
 | `examples/ls` | 用 SDK 重写的 coreutils 小工具（验收件） |
 | `c-examples/selftest.c` | C 机内自测（26 项） |
+| `c-examples/cat.c` | C 例：`cat`（读文件/stdin 写到 stdout） |
 
 ## 用 Rust
 
@@ -82,7 +83,7 @@ python tools/checks/boruixone/run.py --sysroot <sysroot>   # 构建 → 铺盘 �
 python tools/checks/boruixone/run.py --log-only <log>      # 只判既有日志
 ```
 
-判据：`BORUIXONE-SELFTEST pass=22 fail=0`、`BORUIXONE-C-SELFTEST pass=26 fail=0`、`ls` 列得出 `/`；
+判据：`BORUIXONE-SELFTEST pass=22 fail=0`、`BORUIXONE-C-SELFTEST pass=26 fail=0`、`ls` 列得出 `/`、`cat` 读出 `welcome.txt`；
 反向断言：日志里不得出现 `  FAIL ` 与用户态致命异常。
 
 ## 状态
