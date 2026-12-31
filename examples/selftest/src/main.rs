@@ -225,6 +225,14 @@ pub extern "C" fn user_main(argc: isize, argv: *const *const u8) -> i32 {
                             }
                         }
                         let text = core::str::from_utf8(&buf[..got]).unwrap_or("");
+                        {
+                            let mut o = stream::stdout();
+                            let _ = stream::print(&mut o, "    pipe got=");
+                            let _ = stream::print_num(&mut o, got as u64);
+                            let _ = stream::print(&mut o, " text=[");
+                            let _ = stream::print(&mut o, text);
+                            let _ = stream::print(&mut o, "]\n");
+                        }
                         check("task.start stdout->pipe", text.contains("SELFTEST-CHILD ran"));
                         let _ = t.wait(0);
                     }
