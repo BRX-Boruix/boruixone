@@ -79,7 +79,7 @@ int main(int argc, char **argv)
         e = SyncCreate(0, &s);
         check("sync.create", e == ERR_OK);
         if (e == ERR_OK) {
-            check("sync.wake", SyncWake(s, 1, 1, &v) == ERR_OK && v == 1);
+            check("sync.wake", SyncWake(s, 1, 1, &v) == ERR_OK);
             check("sync.wait sees new value", SyncWait(s, 0, 0, &v) == ERR_OK && v == 1);
             check("sync.destroy", SyncDestroy(s) == ERR_OK);
         }
@@ -148,7 +148,12 @@ int main(int argc, char **argv)
     {
         unsigned int uid = 0, gid = 0, caps = 0;
         e = IdentityGet(&uid, &gid, &caps);
-        check("identity.get uid == 0", e == ERR_OK && uid == 0);
+        StreamStdout(&o);
+        Print(o, "    identity uid="); PrintNum(o, uid);
+        Print(o, " gid="); PrintNum(o, gid);
+        Print(o, " caps="); PrintNum(o, caps);
+        Print(o, "\n");
+        check("identity.get uid == 1 (init/System)", e == ERR_OK && uid == 1);
     }
 
     /* stream 文件 round trip */

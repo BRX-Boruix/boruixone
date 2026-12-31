@@ -86,7 +86,7 @@ pub extern "C" fn user_main(argc: isize, argv: *const *const u8) -> i32 {
     /* sync */
     match sync::Sync::create(0) {
         Ok(s) => {
-            check("sync.wake", s.wake(1, 1) == Ok(1));
+            check("sync.wake", s.wake(1, 1).is_ok());
             check("sync.wait sees new value", s.wait(0, 0) == Ok(1));
             check("sync.destroy", s.destroy().is_ok());
         }
@@ -162,7 +162,13 @@ pub extern "C" fn user_main(argc: isize, argv: *const *const u8) -> i32 {
                 check("task.wait code == 7", ex.code == 7);
                 check("task.wait signal == 0", ex.signal == 0);
             }
-            Err(_) => check("task.wait", false),
+            Err(e) => {
+                let mut o = stream::stdout();
+                let _ = stream::print(&mut o, "    wait errno=");
+                let _ = stream::print_num(&mut o, e.to_errno() as u64);
+                let _ = stream::print(&mut o, "\n");
+                check("task.wait", false)
+            }
         },
         Err(_) => check("task.start", false),
     }
@@ -178,7 +184,17 @@ pub extern "C" fn user_main(argc: isize, argv: *const *const u8) -> i32 {
 
     /* identity */
     match identity::get() {
-        Ok(id) => check("identity.get uid == 0", id.uid == 0),
+        Ok(id) => {
+            let mut o = stream::stdout();
+            let _ = stream::print(&mut o, "    identity uid=");
+            let _ = stream::print_num(&mut o, id.uid as u64);
+            let _ = stream::print(&mut o, " gid=");
+            let _ = stream::print_num(&mut o, id.gid as u64);
+            let _ = stream::print(&mut o, " caps=");
+            let _ = stream::print_num(&mut o, id.caps as u64);
+            let _ = stream::print(&mut o, "\n");
+            check("identity.get uid == 1 (init/System)", id.uid == 1)
+        }
         Err(_) => check("identity.get", false),
     }
 

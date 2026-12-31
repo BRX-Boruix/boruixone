@@ -314,15 +314,31 @@ err_t TaskCurrent(unsigned long long *pid)
 /* ================= thread ================= */
 #define BX_THREAD_STACK (1024UL * 1024UL)
 
+struct bx_thread_start { void (*entry)(void *); void *arg; };
+
+/* 线程蹦床：内核把 rdi 设成 starter（这里 = 启动记录指针）后直跳本函数入口。 */
+static void bx_thread_trampoline(struct bx_thread_start *rec)
+{
+    rec->entry(rec->arg);
+    bx_sys(SYS_TASK_EXIT, 0, 0, 0, 0, 0, 0);
+    for (;;) {}
+}
+
 err_t ThreadSpawn(void (*entry)(void *), void *arg, thread_t *out)
 {
     if (!entry || !out) return ERR_INVALID_PARAM;
     void *stack = 0;
     err_t e = MemoryMap(BX_THREAD_STACK, &stack);
     if (e != ERR_OK) return e;
-    unsigned long long top = (unsigned long long)stack + BX_THREAD_STACK;
-    long r = bx_sys(SYS_TASK_THREAD_SPAWN, (unsigned long)entry, (unsigned long)top,
-                    (unsigned long)arg, 0, 0, 0);
+    /* 启动记录放栈底（栈从顶往下长）；starter 经 rdi 交给蹦床 */
+    struct bx_thread_start *rec = (struct bx_thread_start *)stack;
+    rec->entry = entry;
+    rec->arg = arg;
+    /* 内核把 rsp 设成 stack_top 后直跳；SysV ABI 要求函数体入口 rsp % 16 == 8 */
+    unsigned long long top = ((unsigned long long)stack + BX_THREAD_STACK) & ~15ULL;
+    top -= 8;
+    long r = bx_sys(SYS_TASK_THREAD_SPAWN, (unsigned long)bx_thread_trampoline,
+                    (unsigned long)top, (unsigned long)rec, 0, 0, 0);
     e = bx_err(r);
     if (e != ERR_OK) { MemoryUnmap(stack, BX_THREAD_STACK); return e; }
     struct boruixone_thread *th = thread_alloc((unsigned long long)r);
