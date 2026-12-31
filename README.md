@@ -80,6 +80,26 @@ if (FsList("/", &list) == ERR_OK) {
 **管道读的语义**：读端暂时没数据时 `Stream::read` 回 `ERR_WOULD_BLOCK`（EAGAIN）——按设计 SDK
 **不隐式重试**，调用方让出后自己重试。
 
+## 异步模型（设计 §1.5）
+
+Promise 心智，去掉会吞错的那部分：会阻塞的动词有「先发起、后取结果」的形态；取结果只有一条路；
+`Cancel` 之后 `Await` 得到 `ERR_INTERRUPTED`（「没等到」，如实）。
+
+| 侧 | 发起 | 取结果 | 一起等 | 取消 |
+|---|---|---|---|---|
+| Rust | `Future::new(|| ...)` | `f.await_()`（`await` 是关键字，故加下划线） | `future::await_all(vec)` | `f.cancel()` |
+| C | `TaskWaitAsync(t, timeout, &f)` | `Await(f, &ex)` | `AwaitAll(futs, n, exits)` | `FutureCancel(f)` |
+
+v1 的 future 是 SDK 层的：worker 线程去跑阻塞调用（内核没有异步 syscall 面）。
+
+未观察的 future 是契约违反：SDK 记账，进程退出时由入口包装检查 —— 非零退出（70）+ stderr 报数：
+
+- Rust：`boruixone::main!(my_main);`（生成 `user_main` 并接上检查）
+- C：`BORUIXONE_MAIN(user_main)`（生成 `main` 并接上检查）
+
+env 继承（Rust 侧）：入口包装把本进程环境抄下来；`Spec.env = None` 就等于继承它
+（自动滤掉内核保留键 PATH / PWD —— 那两者内核每次 exec 自己给）。
+
 ## 测试
 
 ```

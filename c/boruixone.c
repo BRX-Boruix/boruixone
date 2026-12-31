@@ -390,12 +390,22 @@ static struct boruixone_future *future_alloc(void)
 static void bx_wait_worker(void *arg)
 {
     struct boruixone_future *f = (struct boruixone_future *)arg;
-    long r = bx_sys(SYS_TASK_WAIT, f->task_id, f->timeout_ns, 0, 0, 0, 0);
-    f->err = bx_err(r);
-    if (f->err == ERR_OK) {
-        f->result.pid = f->task_id;
-        f->result.code = (unsigned long long)r;
-        f->result.signal = 0;
+    for (;;) {
+        // timeout=0 的语义是「等到为止」：内核在目标暂无等待源时会回 EAGAIN（WouldBlock），
+        // 这里用 1 秒切片循环重试，直到真结果（或用户给了有界 timeout 时如实返回）。
+        unsigned long long tmo = f->timeout_ns ? f->timeout_ns : 1000000000ULL;
+        long r = bx_sys(SYS_TASK_WAIT, f->task_id, tmo, 0, 0, 0, 0);
+        err_t e = bx_err(r);
+        if (e == ERR_WOULD_BLOCK && f->timeout_ns == 0) {
+            continue;
+        }
+        f->err = e;
+        if (e == ERR_OK) {
+            f->result.pid = f->task_id;
+            f->result.code = (unsigned long long)r;
+            f->result.signal = 0;
+        }
+        return;
     }
 }
 
