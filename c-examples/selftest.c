@@ -39,6 +39,9 @@ static void worker(void *arg)
 
 #define SELF "/volumes/BORUIX_DATA/3p/boruixone-c-selftest.elf"
 
+extern char *getenv(const char *name);
+static const char *const env_one[] = { "BORUIXONE_TEST=1", 0 };
+
 static int c_main(int argc, char **argv)
 {
     stream_t o;
@@ -47,6 +50,21 @@ static int c_main(int argc, char **argv)
     err_t e;
 
     if (argc > 1 && streq(argv[1], "child")) {
+        if (argc > 2 && streq(argv[2], "envcheck")) {
+            const char *v = getenv("BORUIXONE_TEST");
+            return (v && streq(v, "1")) ? 31 : 32;
+        }
+        if (argc > 2 && streq(argv[2], "envinherit")) {
+            const char *args[] = { "child", "envcheck", 0 };
+            task_spec_t spec;
+            task_t gt = 0;
+            task_exit_t gex;
+            spec.image = SELF; spec.args = args; spec.env = 0;
+            spec.stdin = 0; spec.stdout = 0; spec.stderr = 0; spec.cwd = 0;
+            if (TaskStart(&spec, &gt) != ERR_OK) return 36;
+            if (TaskWait(gt, 0, &gex) != ERR_OK) return 35;
+            return gex.code == 31 ? 33 : 34;
+        }
         StreamStdout(&o);
         if (argc > 2 && streq(argv[2], "a b")) {
             Print(o, "C-SELFTEST-CHILD space-ok\n");
@@ -261,6 +279,36 @@ static int c_main(int argc, char **argv)
             check("future await_all -> both code 7", e2 == ERR_OK && exs[0].code == 7 && exs[1].code == 7);
         } else {
             check("future await_all -> both code 7", 0);
+        }
+    }
+
+    /* env 继承 */
+    {
+        const char *args[] = { "child", "envcheck", 0 };
+        task_spec_t spec;
+        task_t t = 0;
+        task_exit_t ex;
+        spec.image = SELF; spec.args = args;
+        spec.env = (const char *const *)env_one;
+        spec.stdin = 0; spec.stdout = 0; spec.stderr = 0; spec.cwd = 0;
+        if (TaskStart(&spec, &t) == ERR_OK && TaskWait(t, 0, &ex) == ERR_OK) {
+            check("env 显式传递 -> code 31", ex.code == 31);
+        } else {
+            check("env 显式传递 -> code 31", 0);
+        }
+    }
+    {
+        const char *args[] = { "child", "envinherit", 0 };
+        task_spec_t spec;
+        task_t t = 0;
+        task_exit_t ex;
+        spec.image = SELF; spec.args = args;
+        spec.env = (const char *const *)env_one;
+        spec.stdin = 0; spec.stdout = 0; spec.stderr = 0; spec.cwd = 0;
+        if (TaskStart(&spec, &t) == ERR_OK && TaskWait(t, 0, &ex) == ERR_OK) {
+            check("env=NULL 继承父环境 -> grandchild 31 (33)", ex.code == 33);
+        } else {
+            check("env=NULL 继承父环境 -> grandchild 31 (33)", 0);
         }
     }
 

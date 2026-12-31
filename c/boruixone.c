@@ -220,6 +220,31 @@ static void fill_spec(const task_spec_t *spec, unsigned long long sp[7])
     sp[6] = 0;
 }
 
+/* envp 收集：显式给了就用；NULL ⇒ 继承本进程 environ（滤掉内核保留键 PATH/PWD）。 */
+extern char **environ;
+static int bx_prefix(const char *s2, const char *pre)
+{
+    while (*pre) {
+        if (*s2 != *pre) return 0;
+        s2++;
+        pre++;
+    }
+    return 1;
+}
+
+static size_t collect_env(const task_spec_t *spec, const char *out[64])
+{
+    const char *const *src = spec->env ? spec->env : (const char *const *)environ;
+    size_t n = 0;
+    if (!src) return 0;
+    for (size_t i = 0; src[i] && n < 64; i++) {
+        if (bx_prefix(src[i], "PATH=")) continue;
+        if (bx_prefix(src[i], "PWD=")) continue;
+        out[n++] = src[i];
+    }
+    return n;
+}
+
 err_t TaskStart(const task_spec_t *spec, task_t *out)
 {
     if (!spec || !spec->image || !out) return ERR_INVALID_PARAM;
@@ -228,10 +253,7 @@ err_t TaskStart(const task_spec_t *spec, task_t *out)
     fill_spec(spec, sp);
 
     const char *envv[64];
-    size_t envc = 0;
-    if (spec->env) {
-        while (spec->env[envc] && envc < 64) { envv[envc] = spec->env[envc]; envc++; }
-    }
+    size_t envc = collect_env(spec, envv);
 
     long r = bx_sys(SYS_TASK_SPAWN, (unsigned long)spec->image, 0, 0,
                     envc ? (unsigned long)envv : 0UL, (unsigned long)envc,
@@ -250,10 +272,7 @@ err_t TaskReplace(const task_spec_t *spec)
     unsigned long long sp[7];
     fill_spec(spec, sp);
     const char *envv[64];
-    size_t envc = 0;
-    if (spec->env) {
-        while (spec->env[envc] && envc < 64) { envv[envc] = spec->env[envc]; envc++; }
-    }
+    size_t envc = collect_env(spec, envv);
     long r = bx_sys(SYS_TASK_EXEC, (unsigned long)spec->image, 0, 0,
                     envc ? (unsigned long)envv : 0UL, (unsigned long)envc,
                     (unsigned long)sp);
