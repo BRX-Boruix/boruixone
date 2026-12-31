@@ -39,7 +39,7 @@ static void worker(void *arg)
 
 #define SELF "/volumes/BORUIX_DATA/3p/boruixone-c-selftest.elf"
 
-int main(int argc, char **argv)
+static int c_main(int argc, char **argv)
 {
     stream_t o;
     unsigned long long v = 0;
@@ -209,6 +209,54 @@ int main(int argc, char **argv)
         }
     }
 
+    /* 异步模型：TaskWaitAsync / Await / Cancel / AwaitAll */
+    {
+        const char *args[] = { "child", 0 };
+        task_spec_t spec;
+        task_t t = 0;
+        future_t f = 0;
+        task_exit_t ex;
+        spec.image = SELF; spec.args = args; spec.env = 0;
+        spec.stdin = 0; spec.stdout = 0; spec.stderr = 0; spec.cwd = 0;
+        if (TaskStart(&spec, &t) == ERR_OK && TaskWaitAsync(t, 0, &f) == ERR_OK) {
+            check("future await -> child code 7", Await(f, &ex) == ERR_OK && ex.code == 7);
+        } else {
+            check("future await -> child code 7", 0);
+        }
+    }
+    {
+        const char *args[] = { "child", 0 };
+        task_spec_t spec;
+        task_t t = 0;
+        future_t f = 0;
+        task_exit_t ex;
+        spec.image = SELF; spec.args = args; spec.env = 0;
+        spec.stdin = 0; spec.stdout = 0; spec.stderr = 0; spec.cwd = 0;
+        if (TaskStart(&spec, &t) == ERR_OK && TaskWaitAsync(t, 0, &f) == ERR_OK) {
+            FutureCancel(f);
+            check("future cancel -> ERR_INTERRUPTED", Await(f, &ex) == ERR_INTERRUPTED);
+        } else {
+            check("future cancel -> ERR_INTERRUPTED", 0);
+        }
+    }
+    {
+        const char *args[] = { "child", 0 };
+        task_spec_t spec;
+        task_t t1 = 0, t2 = 0;
+        future_t fs[2];
+        task_exit_t exs[2];
+        spec.image = SELF; spec.args = args; spec.env = 0;
+        spec.stdin = 0; spec.stdout = 0; spec.stderr = 0; spec.cwd = 0;
+        int ok = TaskStart(&spec, &t1) == ERR_OK && TaskStart(&spec, &t2) == ERR_OK
+                 && TaskWaitAsync(t1, 0, &fs[0]) == ERR_OK && TaskWaitAsync(t2, 0, &fs[1]) == ERR_OK;
+        if (ok) {
+            err_t e2 = AwaitAll(fs, 2, exs);
+            check("future await_all -> both code 7", e2 == ERR_OK && exs[0].code == 7 && exs[1].code == 7);
+        } else {
+            check("future await_all -> both code 7", 0);
+        }
+    }
+
     /* identity */
     {
         unsigned int uid = 0, gid = 0, caps = 0;
@@ -253,3 +301,4 @@ int main(int argc, char **argv)
     return fail == 0 ? 0 : 1;
 }
 
+BORUIXONE_MAIN(c_main)

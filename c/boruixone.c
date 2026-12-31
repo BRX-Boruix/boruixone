@@ -356,6 +356,121 @@ err_t ThreadCurrent(unsigned long long *tid)
     return ERR_OK;
 }
 
+/* ================= future（异步模型 §1.5） ================= */
+/* 未观察（既没 Await 也没 Cancel）的 future 数：退出时由 BoruiOneExitCheck 报错。 */
+static unsigned long long bx_unobserved = 0;
+
+struct boruixone_future {
+    int used;
+    int cancelled;
+    unsigned long long task_id;
+    unsigned long long timeout_ns;
+    thread_t th;
+    err_t err;
+    task_exit_t result;
+};
+
+static struct boruixone_future futures[BX_POOL];
+
+static struct boruixone_future *future_alloc(void)
+{
+    for (int i = 0; i < BX_POOL; i++)
+        if (!futures[i].used) {
+            futures[i].used = 1;
+            futures[i].cancelled = 0;
+            futures[i].err = ERR_OK;
+            futures[i].result.pid = 0;
+            futures[i].result.code = 0;
+            futures[i].result.signal = 0;
+            return &futures[i];
+        }
+    return 0;
+}
+
+static void bx_wait_worker(void *arg)
+{
+    struct boruixone_future *f = (struct boruixone_future *)arg;
+    long r = bx_sys(SYS_TASK_WAIT, f->task_id, f->timeout_ns, 0, 0, 0, 0);
+    f->err = bx_err(r);
+    if (f->err == ERR_OK) {
+        f->result.pid = f->task_id;
+        f->result.code = (unsigned long long)r;
+        f->result.signal = 0;
+    }
+}
+
+err_t TaskWaitAsync(task_t t, unsigned long long timeout_ns, future_t *out)
+{
+    if (!t || !t->used || !out) return ERR_INVALID_PARAM;
+    struct boruixone_future *f = future_alloc();
+    if (!f) return ERR_OUT_OF_MEMORY;
+    f->task_id = t->id;
+    f->timeout_ns = timeout_ns;
+    err_t e = ThreadSpawn(bx_wait_worker, f, &f->th);
+    if (e != ERR_OK) {
+        f->used = 0;
+        return e;
+    }
+    t->used = 0;          /* 等待已在飞行：task 句柄就此消费 */
+    bx_unobserved++;
+    *out = f;
+    return ERR_OK;
+}
+
+err_t Await(future_t f, task_exit_t *exit)
+{
+    if (!f || !f->used) return ERR_INVALID_PARAM;
+    unsigned long long code = 0;
+    err_t e = ThreadJoin(f->th, &code);
+    bx_unobserved--;
+    err_t r = e;
+    if (e == ERR_OK) {
+        if (f->cancelled) {
+            r = ERR_INTERRUPTED;
+        } else {
+            r = f->err;
+            if (r == ERR_OK && exit) *exit = f->result;
+        }
+    }
+    f->used = 0;
+    return r;
+}
+
+err_t AwaitAll(future_t *futs, size_t n, task_exit_t *exits)
+{
+    err_t first = ERR_OK;
+    for (size_t i = 0; i < n; i++) {
+        task_exit_t ex;
+        ex.pid = 0; ex.code = 0; ex.signal = 0;
+        err_t e = Await(futs[i], &ex);
+        if (exits) exits[i] = ex;
+        if (e != ERR_OK && first == ERR_OK) first = e;
+    }
+    return first;
+}
+
+err_t FutureCancel(future_t f)
+{
+    if (!f || !f->used) return ERR_INVALID_PARAM;
+    f->cancelled = 1;
+    return ERR_OK;
+}
+
+unsigned long long BoruiOneUnobserved(void) { return bx_unobserved; }
+
+int BoruiOneExitCheck(int rc)
+{
+    if (bx_unobserved == 0) return rc;
+    stream_t err;
+    if (StreamStderr(&err) == ERR_OK) {
+        Print(err, "boruixone: ");
+        PrintNum(err, bx_unobserved);
+        Print(err, " future(s) never awaited/cancelled\n");
+        StreamClose(err);
+    }
+    return 70;
+}
+
 /* ================= stream ================= */
 err_t StreamOpen(const char *path, unsigned int flags, stream_t *out)
 {

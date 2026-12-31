@@ -14,6 +14,7 @@ typedef struct boruixone_stream *stream_t;
 typedef struct boruixone_sync   *sync_t;
 typedef struct boruixone_thread *thread_t;
 typedef struct boruixone_fslist *fs_list_t;
+typedef struct boruixone_future *future_t;
 
 /* 错误码：数值 = errno（与 libsys::Error 逐词对应）。 */
 typedef enum err {
@@ -134,6 +135,22 @@ err_t StreamStderr(stream_t *out);
 /* 顶层文本辅助（不是 stream 的方法） */
 err_t Print(stream_t s, const char *text);
 err_t PrintNum(stream_t s, unsigned long long v);
+
+/* ---- future（异步模型）---- */
+err_t TaskWaitAsync(task_t t, unsigned long long timeout_ns, future_t *out);
+err_t Await(future_t f, task_exit_t *exit);
+err_t AwaitAll(future_t *futs, size_t n, task_exit_t *exits);
+err_t FutureCancel(future_t f);
+unsigned long long BoruiOneUnobserved(void);
+int BoruiOneExitCheck(int rc);
+
+/* 入口包装：跑用户 main，退出前检查未观察的 future（有则 stderr 报数 + 退出码 70）。 */
+#define BORUIXONE_MAIN(user_main) \
+    int main(int argc, char **argv) \
+    { \
+        int rc = user_main(argc, argv); \
+        return BoruiOneExitCheck(rc); \
+    }
 
 /* ---- fs ---- */
 err_t FsList(const char *path, fs_list_t *out);
