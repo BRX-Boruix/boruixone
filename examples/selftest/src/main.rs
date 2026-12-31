@@ -228,10 +228,22 @@ pub extern "C" fn user_main(argc: isize, argv: *const *const u8) -> i32 {
                         check("task.start stdout->pipe", text.contains("SELFTEST-CHILD ran"));
                         let _ = t.wait(0);
                     }
-                    Err(_) => check("task.start stdout->pipe", false),
+                    Err(e) => {
+                        let mut o = stream::stdout();
+                        let _ = stream::print(&mut o, "    pipe start errno=");
+                        let _ = stream::print_num(&mut o, e.to_errno() as u64);
+                        let _ = stream::print(&mut o, "\n");
+                        check("task.start stdout->pipe", false)
+                    }
                 }
             }
-            Err(_) => check("task.start stdout->pipe", false),
+            Err(e) => {
+                let mut o = stream::stdout();
+                let _ = stream::print(&mut o, "    pipe() errno=");
+                let _ = stream::print_num(&mut o, e.to_errno() as u64);
+                let _ = stream::print(&mut o, "\n");
+                check("task.start stdout->pipe", false)
+            }
         }
     }
 
