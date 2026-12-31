@@ -1,0 +1,10 @@
+[package]
+name = "boruixone"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "BORUIX 原生 API SDK（对象 / 句柄 / 动词）——设计见 docs 仓 DESIGN-native-api.md"
+
+[dependencies]
+# 与 shell / rtld 同类：系统内组件，对仓内 crate 用 path 依赖。
+libsys = { path = "../libsys" }
