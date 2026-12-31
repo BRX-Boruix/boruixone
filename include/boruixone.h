@@ -82,13 +82,16 @@ const char *ErrorStr(err_t e);
 #define FS_KIND_FIFO     6
 #define FS_KIND_SOCKET   7
 
+/* 「继承父同号 fd」哨兵（与内核 SPAWN_INHERIT 同值） */
+#define SPAWN_INHERIT (~0ULL)
+
 /* ---- task ---- */
 typedef struct task_spec {
     const char        *image;   /* 映像路径 */
     const char *const *args;    /* NULL 结尾，不含 argv[0] */
     const char *const *env;     /* "KEY=VALUE"，NULL 结尾；NULL = 不传（内核引导环境） */
-    stream_t stdin, stdout, stderr;  /* NULL = 继承父；非 NULL 目前返回 ERR_NOT_SUPPORTED */
-    const char *cwd;            /* NULL = 继承；非 NULL 目前返回 ERR_NOT_SUPPORTED */
+    stream_t stdin, stdout, stderr;  /* NULL = 继承父；否则 = 子进程 fd 0/1/2 的来源（父进程的句柄） */
+    const char *cwd;            /* NULL = 继承父 cwd；否则子进程的 cwd（相对路径按父 cwd 解析） */
 } task_spec_t;
 
 typedef struct task_exit {

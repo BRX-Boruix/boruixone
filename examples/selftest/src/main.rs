@@ -56,10 +56,24 @@ fn ro() -> OpenFlags {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn user_main(argc: isize, argv: *const *const u8) -> i32 {
-    let line = unsafe { libsys::cmdline(argc, argv) }.unwrap_or(b"");
-    let text = core::str::from_utf8(line).unwrap_or("");
-    if text.starts_with("child") {
+    // argv 精确数组模式下 cmdline() 是 None（没有「整条命令行」这回事）——一律走 args()。
+    let mut words = unsafe { libsys::args(argc, argv) };
+    let first = words.next().unwrap_or(b"");
+    if first == b"child" {
         let mut o = stream::stdout();
+        let w2 = words.next().unwrap_or(b"");
+        if w2 == b"a b" {
+            let _ = stream::print(&mut o, "SELFTEST-CHILD space-ok\n");
+            return 9;
+        }
+        if w2 == b"cwd" {
+            let ok = matches!(fs::cwd(), Ok(c) if c == "/volumes/BORUIX_DATA");
+            let _ = stream::print(
+                &mut o,
+                if ok { "SELFTEST-CHILD cwd-ok\n" } else { "SELFTEST-CHILD cwd-BAD\n" },
+            );
+            return if ok { 11 } else { 12 };
+        }
         let _ = stream::print(&mut o, "SELFTEST-CHILD ran\n");
         return 7;
     }
@@ -173,13 +187,64 @@ pub extern "C" fn user_main(argc: isize, argv: *const *const u8) -> i32 {
         Err(_) => check("task.start", false),
     }
 
-    /* 缺口如实拒绝（A4） */
+    /* 新 ABI：带空格的参数（argv 精确数组） */
     {
-        let out = stream::stdout();
-        let s1 = task::Spec::new(SELF).stdout(&out);
-        check("task.start stdio -> NotSupported", matches!(task::start(&s1), Err(Error::NotSupported)));
-        let s2 = task::Spec::new(SELF).args(&["a b"]);
-        check("task.start arg-with-space -> NotSupported", matches!(task::start(&s2), Err(Error::NotSupported)));
+        let spec = task::Spec::new(SELF).args(&["child", "a b"]);
+        match task::start(&spec) {
+            Ok(mut t) => match t.wait(0) {
+                Ok(ex) => check("task.start space arg -> child saw it (code 9)", ex.code == 9),
+                Err(_) => check("task.start space arg -> child saw it (code 9)", false),
+            },
+            Err(_) => check("task.start space arg -> child saw it (code 9)", false),
+        }
+    }
+
+    /* 新 ABI：子进程 stdout 接管道 */
+    {
+        match stream::pipe() {
+            Ok((mut rd, wr)) => {
+                let started = {
+                    let spec = task::Spec::new(SELF).args(&["child"]).stdout(&wr);
+                    task::start(&spec)
+                };
+                drop(wr);
+                match started {
+                    Ok(mut t) => {
+                        let mut buf = [0u8; 256];
+                        let mut got = 0usize;
+                        loop {
+                            match rd.read(&mut buf[got..]) {
+                                Ok(0) => break,
+                                Ok(n) => {
+                                    got += n;
+                                    if got >= buf.len() {
+                                        break;
+                                    }
+                                }
+                                Err(_) => break,
+                            }
+                        }
+                        let text = core::str::from_utf8(&buf[..got]).unwrap_or("");
+                        check("task.start stdout->pipe", text.contains("SELFTEST-CHILD ran"));
+                        let _ = t.wait(0);
+                    }
+                    Err(_) => check("task.start stdout->pipe", false),
+                }
+            }
+            Err(_) => check("task.start stdout->pipe", false),
+        }
+    }
+
+    /* 新 ABI：子进程 cwd */
+    {
+        let spec = task::Spec::new(SELF).args(&["child", "cwd"]).cwd("/volumes/BORUIX_DATA");
+        match task::start(&spec) {
+            Ok(mut t) => match t.wait(0) {
+                Ok(ex) => check("task.start cwd -> child saw it (code 11)", ex.code == 11),
+                Err(_) => check("task.start cwd -> child saw it (code 11)", false),
+            },
+            Err(_) => check("task.start cwd -> child saw it (code 11)", false),
+        }
     }
 
     /* identity */

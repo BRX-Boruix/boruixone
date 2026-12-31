@@ -206,38 +206,26 @@ static struct boruixone_fslist *list_alloc(void)
 
 
 /* ================= task ================= */
-static err_t build_cmd(const task_spec_t *spec, char *cmd, size_t cap, size_t *out_len)
+/* 新参数域（a6）：argv 数组 / 子进程 stdio / cwd —— 布局与内核 SpawnSpec 镜像（7 字）。 */
+static void fill_spec(const task_spec_t *spec, unsigned long long sp[7])
 {
-    size_t n = 0;
-    if (spec->args) {
-        for (size_t i = 0; spec->args[i]; i++) {
-            const char *a = spec->args[i];
-            size_t al = bx_strlen(a);
-            /* 缺口 1：内核只接一条命令行、按空白拆词、无引号语义 */
-            if (al == 0) return ERR_NOT_SUPPORTED;
-            for (size_t k = 0; k < al; k++)
-                if (a[k] == ' ') return ERR_NOT_SUPPORTED;
-            if (n + al + 2 > cap) return ERR_ARG_LIST_TOO_LONG;
-            if (i > 0) cmd[n++] = ' ';
-            bx_copy(cmd + n, a, al);
-            n += al;
-        }
-    }
-    *out_len = n;
-    return ERR_OK;
+    unsigned long long argc = 0;
+    if (spec->args) while (spec->args[argc]) argc++;
+    sp[0] = (unsigned long long)spec->args;
+    sp[1] = argc;
+    sp[2] = spec->stdin  ? spec->stdin->id  : SPAWN_INHERIT;
+    sp[3] = spec->stdout ? spec->stdout->id : SPAWN_INHERIT;
+    sp[4] = spec->stderr ? spec->stderr->id : SPAWN_INHERIT;
+    sp[5] = spec->cwd ? (unsigned long long)spec->cwd : 0;
+    sp[6] = 0;
 }
 
 err_t TaskStart(const task_spec_t *spec, task_t *out)
 {
     if (!spec || !spec->image || !out) return ERR_INVALID_PARAM;
-    /* 缺口 2（stdio）/ 缺口 6（cwd）：内核没有入口 → 如实拒绝 */
-    if (spec->stdin || spec->stdout || spec->stderr) return ERR_NOT_SUPPORTED;
-    if (spec->cwd) return ERR_NOT_SUPPORTED;
 
-    char cmd[1024];
-    size_t cmdlen = 0;
-    err_t e = build_cmd(spec, cmd, sizeof cmd, &cmdlen);
-    if (e != ERR_OK) return e;
+    unsigned long long sp[7];
+    fill_spec(spec, sp);
 
     const char *envv[64];
     size_t envc = 0;
@@ -245,10 +233,10 @@ err_t TaskStart(const task_spec_t *spec, task_t *out)
         while (spec->env[envc] && envc < 64) { envv[envc] = spec->env[envc]; envc++; }
     }
 
-    long r = bx_sys(SYS_TASK_SPAWN, (unsigned long)spec->image, (unsigned long)cmd,
-                    (unsigned long)cmdlen, envc ? (unsigned long)envv : 0UL,
-                    (unsigned long)envc, 0);
-    e = bx_err(r);
+    long r = bx_sys(SYS_TASK_SPAWN, (unsigned long)spec->image, 0, 0,
+                    envc ? (unsigned long)envv : 0UL, (unsigned long)envc,
+                    (unsigned long)sp);
+    err_t e = bx_err(r);
     if (e != ERR_OK) return e;
     struct boruixone_task *t = task_alloc((unsigned long long)r);
     if (!t) return ERR_OUT_OF_MEMORY;
@@ -259,20 +247,16 @@ err_t TaskStart(const task_spec_t *spec, task_t *out)
 err_t TaskReplace(const task_spec_t *spec)
 {
     if (!spec || !spec->image) return ERR_INVALID_PARAM;
-    if (spec->stdin || spec->stdout || spec->stderr) return ERR_NOT_SUPPORTED;
-    if (spec->cwd) return ERR_NOT_SUPPORTED;
-    char cmd[1024];
-    size_t cmdlen = 0;
-    err_t e = build_cmd(spec, cmd, sizeof cmd, &cmdlen);
-    if (e != ERR_OK) return e;
+    unsigned long long sp[7];
+    fill_spec(spec, sp);
     const char *envv[64];
     size_t envc = 0;
     if (spec->env) {
         while (spec->env[envc] && envc < 64) { envv[envc] = spec->env[envc]; envc++; }
     }
-    long r = bx_sys(SYS_TASK_EXEC, (unsigned long)spec->image, (unsigned long)cmd,
-                    (unsigned long)cmdlen, envc ? (unsigned long)envv : 0UL,
-                    (unsigned long)envc, 0);
+    long r = bx_sys(SYS_TASK_EXEC, (unsigned long)spec->image, 0, 0,
+                    envc ? (unsigned long)envv : 0UL, (unsigned long)envc,
+                    (unsigned long)sp);
     return bx_err(r);   /* 成功不返回 */
 }
 

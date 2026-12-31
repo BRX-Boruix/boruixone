@@ -48,6 +48,18 @@ int main(int argc, char **argv)
 
     if (argc > 1 && streq(argv[1], "child")) {
         StreamStdout(&o);
+        if (argc > 2 && streq(argv[2], "a b")) {
+            Print(o, "C-SELFTEST-CHILD space-ok\n");
+            StreamClose(o);
+            return 9;
+        }
+        if (argc > 2 && streq(argv[2], "cwd")) {
+            char cwdbuf[256];
+            int ok = FsCwd(cwdbuf, sizeof cwdbuf) == ERR_OK && streq(cwdbuf, "/volumes/BORUIX_DATA");
+            Print(o, ok ? "C-SELFTEST-CHILD cwd-ok\n" : "C-SELFTEST-CHILD cwd-BAD\n");
+            StreamClose(o);
+            return ok ? 11 : 12;
+        }
         Print(o, "C-SELFTEST-CHILD ran\n");
         StreamClose(o);
         return 7;
@@ -131,17 +143,70 @@ int main(int argc, char **argv)
             check("task.wait signal == 0", e == ERR_OK && ex.signal == 0);
         }
     }
+    /* 新 ABI：带空格的参数（argv 精确数组） */
     {
+        const char *args[] = { "child", "a b", 0 };
         task_spec_t spec;
         task_t t = 0;
-        spec.image = SELF;
-        spec.args = 0;
-        spec.env = 0;
-        spec.stdin = 0;
-        spec.stdout = o;      /* 缺口 2：非 NULL → 如实 ERR_NOT_SUPPORTED */
-        spec.stderr = 0;
-        spec.cwd = 0;
-        check("task.start stdio -> ERR_NOT_SUPPORTED", TaskStart(&spec, &t) == ERR_NOT_SUPPORTED);
+        task_exit_t ex;
+        spec.image = SELF; spec.args = args; spec.env = 0;
+        spec.stdin = 0; spec.stdout = 0; spec.stderr = 0; spec.cwd = 0;
+        e = TaskStart(&spec, &t);
+        if (e == ERR_OK) {
+            e = TaskWait(t, 0, &ex);
+            check("task.start space arg -> child saw it (code 9)", e == ERR_OK && ex.code == 9);
+        } else {
+            check("task.start space arg -> child saw it (code 9)", 0);
+        }
+    }
+
+    /* 新 ABI：子进程 stdout 接管道 */
+    {
+        stream_t rd = 0, wr = 0;
+        if (StreamPipe(&rd, &wr) == ERR_OK) {
+            const char *args[] = { "child", 0 };
+            task_spec_t spec;
+            task_t t = 0;
+            task_exit_t ex;
+            spec.image = SELF; spec.args = args; spec.env = 0;
+            spec.stdin = 0; spec.stdout = wr; spec.stderr = 0; spec.cwd = 0;
+            e = TaskStart(&spec, &t);
+            StreamClose(wr);   /* 父放掉写端 → 读端等得到 EOF */
+            if (e == ERR_OK) {
+                char buf[256];
+                size_t got = 0, n2 = 0;
+                while (StreamRead(rd, buf + got, sizeof buf - got, &n2) == ERR_OK && n2 > 0) {
+                    got += n2;
+                    if (got >= sizeof buf) break;
+                }
+                buf[got < sizeof buf ? got : sizeof buf - 1] = 0;
+                check("task.start stdout->pipe", streq_n(buf, "C-SELFTEST-CHILD ran", 20));
+                TaskWait(t, 0, &ex);
+            } else {
+                check("task.start stdout->pipe", 0);
+            }
+            StreamClose(rd);
+        } else {
+            check("task.start stdout->pipe", 0);
+        }
+    }
+
+    /* 新 ABI：子进程 cwd */
+    {
+        const char *args[] = { "child", "cwd", 0 };
+        task_spec_t spec;
+        task_t t = 0;
+        task_exit_t ex;
+        spec.image = SELF; spec.args = args; spec.env = 0;
+        spec.stdin = 0; spec.stdout = 0; spec.stderr = 0;
+        spec.cwd = "/volumes/BORUIX_DATA";
+        e = TaskStart(&spec, &t);
+        if (e == ERR_OK) {
+            e = TaskWait(t, 0, &ex);
+            check("task.start cwd -> child saw it (code 11)", e == ERR_OK && ex.code == 11);
+        } else {
+            check("task.start cwd -> child saw it (code 11)", 0);
+        }
     }
 
     /* identity */

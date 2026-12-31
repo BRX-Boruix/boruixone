@@ -1,7 +1,5 @@
 //! `task` —— 进程（线程组）的生命周期。
 
-use alloc::string::String;
-use alloc::vec::Vec;
 
 use libsys::Error;
 
@@ -99,45 +97,45 @@ impl Task {
     }
 }
 
-/// 把 spec 变成内核要的 (命令行, envp)。内核还做不到的字段**如实拒绝**（A4）。
-fn prepare<'b>(spec: &Spec<'b>) -> Result<(String, Vec<&'b [u8]>), Error> {
-    if spec.stdin.is_some() || spec.stdout.is_some() || spec.stderr.is_some() {
-        // 缺口 2：子进程的流表只能从父克隆（kernel syscall.rs:4045-4054）
-        return Err(Error::NotSupported);
+/// spec 里的 stdio 句柄 → 内核要的 fd 数组（`SPAWN_INHERIT` = 继承父同号 fd）。
+fn stdio_of(spec: &Spec<'_>) -> Result<[u64; 3], Error> {
+    let mut out = [libsys::SPAWN_INHERIT; 3];
+    if let Some(s) = spec.stdin {
+        out[0] = s.id().ok_or(Error::InvalidParam)?;
     }
-    if spec.cwd.is_some() {
-        // 缺口 6：spawn 没有 cwd 参数
-        return Err(Error::NotSupported);
+    if let Some(s) = spec.stdout {
+        out[1] = s.id().ok_or(Error::InvalidParam)?;
     }
-    let mut cmd = String::new();
-    for (i, a) in spec.args.iter().enumerate() {
-        if a.is_empty() || a.contains(' ') {
-            // 缺口 1：内核只接一条命令行、按空白拆词、无引号语义
-            return Err(Error::NotSupported);
-        }
-        if i > 0 {
-            cmd.push(' ');
-        }
-        cmd.push_str(a);
+    if let Some(s) = spec.stderr {
+        out[2] = s.id().ok_or(Error::InvalidParam)?;
     }
-    let envv: Vec<&'b [u8]> = match spec.env {
-        Some(list) => list.iter().map(|s| s.as_bytes()).collect(),
-        None => Vec::new(),
-    };
-    Ok((cmd, envv))
+    Ok(out)
 }
 
 /// 按规格造一个进程并启动。
+///
+/// argv 精确数组（带空格的参数也照样是**一个**参数）、stdio 映射、cwd 都走内核的
+/// 新参数域（`SYS_TASK_SPAWN` 的 a6）。
 pub fn start(spec: &Spec<'_>) -> Result<Task, Error> {
-    let (cmd, envv) = prepare(spec)?;
-    let pid = libsys::exec_path_env(spec.image, cmd.as_bytes(), &envv)?;
+    let args: alloc::vec::Vec<&[u8]> = spec.args.iter().map(|s| s.as_bytes()).collect();
+    let envv: alloc::vec::Vec<&[u8]> = match spec.env {
+        Some(list) => list.iter().map(|s| s.as_bytes()).collect(),
+        None => alloc::vec::Vec::new(),
+    };
+    let stdio = stdio_of(spec)?;
+    let pid = libsys::exec_path_spec(spec.image, &args, &envv, stdio, spec.cwd)?;
     Ok(Task { id: Some(pid) })
 }
 
 /// 同一个 task 换映像（不换 pid）。成功不返回。
 pub fn replace(spec: &Spec<'_>) -> Result<core::convert::Infallible, Error> {
-    let (cmd, envv) = prepare(spec)?;
-    libsys::exec_replace_env(spec.image, cmd.as_bytes(), &envv)
+    let args: alloc::vec::Vec<&[u8]> = spec.args.iter().map(|s| s.as_bytes()).collect();
+    let envv: alloc::vec::Vec<&[u8]> = match spec.env {
+        Some(list) => list.iter().map(|s| s.as_bytes()).collect(),
+        None => alloc::vec::Vec::new(),
+    };
+    let stdio = stdio_of(spec)?;
+    libsys::exec_replace_spec(spec.image, &args, &envv, stdio, spec.cwd)
 }
 
 /// 终止自己（不返回）。
