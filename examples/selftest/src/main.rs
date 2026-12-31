@@ -75,6 +75,28 @@ fn run_tests(argc: isize, argv: *const *const u8) -> i32 {
                 Err(_) => 22,
             };
         }
+        if w2 == b"envcheck" {
+            let v = unsafe { libsys::env::var(argc, argv, b"BORUIXONE_TEST") };
+            let ok = matches!(v, Some(x) if x == b"1" || x == b"BORUIXONE_TEST=1");
+            return if ok { 31 } else { 32 };
+        }
+        if w2 == b"envinherit" {
+            // env=None：该继承本进程（= 父给的）环境
+            let spec = task::Spec::new(SELF).args(&["child", "envcheck"]);
+            return match task::start(&spec) {
+                Ok(mut t) => match t.wait(0) {
+                    Ok(ex) => {
+                        if ex.code == 31 {
+                            33
+                        } else {
+                            34
+                        }
+                    }
+                    Err(_) => 35,
+                },
+                Err(_) => 36,
+            };
+        }
         if w2 == b"cwd" {
             let ok = matches!(fs::cwd(), Ok(c) if c == "/volumes/BORUIX_DATA");
             let _ = stream::print(
@@ -311,6 +333,29 @@ fn run_tests(argc: isize, argv: *const *const u8) -> i32 {
             .collect();
         let got = boruixone::future::await_all(fs);
         check("future await_all -> 2 results", got.len() == 2 && got[0] == Ok(0) && got[1] == Ok(1));
+    }
+
+    /* env 继承（§1.5） */
+    {
+        let spec = task::Spec::new(SELF).args(&["child", "envcheck"]).env(&["BORUIXONE_TEST=1"]);
+        match task::start(&spec) {
+            Ok(mut t) => match t.wait(0) {
+                Ok(ex) => check("env 显式传递 -> code 31", ex.code == 31),
+                Err(_) => check("env 显式传递 -> code 31", false),
+            },
+            Err(_) => check("env 显式传递 -> code 31", false),
+        }
+        // 给子进程显式环境；子进程再用 env=None 起孙进程 —— 那条就是「继承」的验证。
+        let spec = task::Spec::new(SELF)
+            .args(&["child", "envinherit"])
+            .env(&["BORUIXONE_TEST=1"]);
+        match task::start(&spec) {
+            Ok(mut t) => match t.wait(0) {
+                Ok(ex) => check("env=None 继承父环境 -> grandchild 31 (33)", ex.code == 33),
+                Err(_) => check("env=None 继承父环境 -> grandchild 31 (33)", false),
+            },
+            Err(_) => check("env=None 继承父环境 -> grandchild 31 (33)", false),
+        }
     }
 
     /* identity */

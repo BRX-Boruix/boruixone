@@ -112,16 +112,25 @@ fn stdio_of(spec: &Spec<'_>) -> Result<[u64; 3], Error> {
     Ok(out)
 }
 
+/// 子进程的环境：显式给了就用；`None` ⇒ 继承本进程入口环境（剔除内核保留键）。
+fn child_env<'a>(spec: &'a Spec<'_>) -> alloc::vec::Vec<&'a [u8]> {
+    match spec.env {
+        Some(list) => list.iter().map(|s| s.as_bytes()).collect(),
+        None => crate::env::inherited()
+            .iter()
+            .filter(|e| !crate::env::is_reserved(e))
+            .map(|e| e.as_slice())
+            .collect(),
+    }
+}
+
 /// 按规格造一个进程并启动。
 ///
 /// argv 精确数组（带空格的参数也照样是**一个**参数）、stdio 映射、cwd 都走内核的
 /// 新参数域（`SYS_TASK_SPAWN` 的 a6）。
 pub fn start(spec: &Spec<'_>) -> Result<Task, Error> {
     let args: alloc::vec::Vec<&[u8]> = spec.args.iter().map(|s| s.as_bytes()).collect();
-    let envv: alloc::vec::Vec<&[u8]> = match spec.env {
-        Some(list) => list.iter().map(|s| s.as_bytes()).collect(),
-        None => alloc::vec::Vec::new(),
-    };
+    let envv = child_env(spec);
     let stdio = stdio_of(spec)?;
     let pid = libsys::exec_path_spec(spec.image, &args, &envv, stdio, spec.cwd)?;
     Ok(Task { id: Some(pid) })
@@ -130,10 +139,7 @@ pub fn start(spec: &Spec<'_>) -> Result<Task, Error> {
 /// 同一个 task 换映像（不换 pid）。成功不返回。
 pub fn replace(spec: &Spec<'_>) -> Result<core::convert::Infallible, Error> {
     let args: alloc::vec::Vec<&[u8]> = spec.args.iter().map(|s| s.as_bytes()).collect();
-    let envv: alloc::vec::Vec<&[u8]> = match spec.env {
-        Some(list) => list.iter().map(|s| s.as_bytes()).collect(),
-        None => alloc::vec::Vec::new(),
-    };
+    let envv = child_env(spec);
     let stdio = stdio_of(spec)?;
     libsys::exec_replace_spec(spec.image, &args, &envv, stdio, spec.cwd)
 }

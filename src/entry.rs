@@ -6,6 +6,8 @@ use crate::{stream};
 
 /// 跑 `f`，然后检查未观察的 future。有未观察的 ⇒ 打一行并返回非零（70）。
 pub fn run(argc: isize, argv: *const *const u8, f: fn(isize, *const *const u8) -> i32) -> i32 {
+    // 先把入口环境抄下来：`Spec.env = None` 的继承靠它。
+    crate::env::init(argc, argv);
     let rc = f(argc, argv);
     let n = crate::future::unobserved();
     if n > 0 {

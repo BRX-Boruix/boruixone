@@ -15,6 +15,7 @@ extern crate alloc;
 pub use libsys::Error;
 
 pub mod entry;
+pub mod env;
 pub mod fs;
 pub mod future;
 pub mod identity;
