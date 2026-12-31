@@ -66,6 +66,14 @@ pub extern "C" fn user_main(argc: isize, argv: *const *const u8) -> i32 {
             let _ = stream::print(&mut o, "SELFTEST-CHILD space-ok\n");
             return 9;
         }
+        if w2 == b"pipecheck" {
+            // 子进程的 stdout 已被父进程接到管道：写成功 → 21，写失败 → 22。
+            let r = stream::print(&mut o, "PIPECHECK");
+            return match r {
+                Ok(()) => 21,
+                Err(_) => 22,
+            };
+        }
         if w2 == b"cwd" {
             let ok = matches!(fs::cwd(), Ok(c) if c == "/volumes/BORUIX_DATA");
             let _ = stream::print(
@@ -204,7 +212,7 @@ pub extern "C" fn user_main(argc: isize, argv: *const *const u8) -> i32 {
         match stream::pipe() {
             Ok((mut rd, wr)) => {
                 let started = {
-                    let spec = task::Spec::new(SELF).args(&["child"]).stdout(&wr);
+                    let spec = task::Spec::new(SELF).args(&["child", "pipecheck"]).stdout(&wr);
                     task::start(&spec)
                 };
                 drop(wr);
@@ -212,14 +220,22 @@ pub extern "C" fn user_main(argc: isize, argv: *const *const u8) -> i32 {
                     Ok(mut t) => {
                         let mut buf = [0u8; 256];
                         let mut got = 0usize;
+                        // 管道读在「暂时没数据」时回 WouldBlock（EAGAIN）——按设计 SDK 不隐式重试，
+                        // 由调用方让出后重试。
+                        let mut spins = 0u32;
                         loop {
                             match rd.read(&mut buf[got..]) {
                                 Ok(0) => break,
                                 Ok(n) => {
                                     got += n;
-                                    if got >= buf.len() {
+                                    break;
+                                }
+                                Err(Error::WouldBlock) => {
+                                    spins += 1;
+                                    if spins > 1_000_000 {
                                         break;
                                     }
+                                    let _ = libsys::yield_now();
                                 }
                                 Err(_) => break,
                             }
@@ -233,8 +249,16 @@ pub extern "C" fn user_main(argc: isize, argv: *const *const u8) -> i32 {
                             let _ = stream::print(&mut o, text);
                             let _ = stream::print(&mut o, "]\n");
                         }
-                        check("task.start stdout->pipe", text.contains("SELFTEST-CHILD ran"));
-                        let _ = t.wait(0);
+                        check("task.start stdout->pipe", text.contains("PIPECHECK"));
+                        match t.wait(0) {
+                            Ok(ex) => {
+                                let mut o = stream::stdout();
+                                let _ = stream::print(&mut o, "    child exit code=");
+                                let _ = stream::print_num(&mut o, ex.code);
+                                let _ = stream::print(&mut o, "\n");
+                            }
+                            Err(_) => {}
+                        }
                     }
                     Err(e) => {
                         let mut o = stream::stdout();

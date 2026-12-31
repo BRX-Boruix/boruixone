@@ -21,7 +21,7 @@ BORUIX 原生 API SDK —— 对象 / 句柄 / 动词。设计见 docs 仓 `docs
 | `src/` | Rust crate（`libsys` 之上的 1:1 包装） |
 | `include/boruixone.h` | C 头（不透明句柄、`err_t`、常量、函数声明） |
 | `c/boruixone.c` | C 实现（syscall 桩 + 句柄池 + 目录 JSON 解析） |
-| `examples/selftest` | Rust 机内自测（22 项） |
+| `examples/selftest` | Rust 机内自测（23 项） |
 | `examples/ls` | 用 SDK 重写的 coreutils 小工具（验收件） |
 | `c-examples/selftest.c` | C 机内自测（26 项） |
 | `c-examples/cat.c` | C 例：`cat`（读文件/stdin 写到 stdout） |
@@ -69,12 +69,16 @@ if (FsList("/", &list) == ERR_OK) {
 - **power**：`off / reboot`；
 - **signal**：仅 Rust 侧（`on / mask / pending / suspend / alarm / altstack`）。
 
-## 内核还做不到的（如实 `NotSupported`，不是 bug）
+## 已修的内核缺口（P1，2027-01-01）
 
-- **argv 里带空格的参数**（缺口 1：内核只接一条命令行、按空白拆词、无引号语义）；
-- **spawn 时指定 stdio**（缺口 2：子进程的流表只能从父克隆）；
-- **spawn 时指定 cwd**（缺口 6：spawn 没有 cwd 参数）；
-- `task_exit_t.signal` 目前恒 0（缺口 3：`wait` 不区分「被信号杀」与「正常退出」）。
+- **argv 里带空格的参数** → `SYS_TASK_SPAWN`/`EXEC` 的 `a6` 参数域带 argv 数组（精确参数，不拆词）；
+- **spawn 时指定 stdio** → `a6` 的 `stdin/stdout/stderr`（父进程的 fd 号，`SPAWN_INHERIT` = 继承）；
+- **spawn 时指定 cwd** → `a6` 的 `cwd`。
+
+仍缺：`task_exit_t.signal` 恒 0（`wait` 不区分「被信号杀」与「正常退出」）。
+
+**管道读的语义**：读端暂时没数据时 `Stream::read` 回 `ERR_WOULD_BLOCK`（EAGAIN）——按设计 SDK
+**不隐式重试**，调用方让出后自己重试。
 
 ## 测试
 
@@ -83,7 +87,7 @@ python tools/checks/boruixone/run.py --sysroot <sysroot>   # 构建 → 铺盘 �
 python tools/checks/boruixone/run.py --log-only <log>      # 只判既有日志
 ```
 
-判据：`BORUIXONE-SELFTEST pass=22 fail=0`、`BORUIXONE-C-SELFTEST pass=26 fail=0`、`ls` 列得出 `/`、`cat` 读出 `welcome.txt`；
+判据：`BORUIXONE-SELFTEST pass=23 fail=0`、`BORUIXONE-C-SELFTEST pass=28 fail=0`、`ls` 列得出 `/`、`cat` 读出 `welcome.txt`；
 反向断言：日志里不得出现 `  FAIL ` 与用户态致命异常。
 
 ## 状态
