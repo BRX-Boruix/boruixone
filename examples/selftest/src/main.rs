@@ -3,6 +3,8 @@
 //! 每个检查打一行 PASS/FAIL，末尾汇总 `BORUIXONE-SELFTEST pass=N fail=M`。
 //! 带 `child` 参数时是子进程模式：打一行并退出 7（给 task.start/wait 用）。
 
+extern crate alloc;
+
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 use boruixone::{fs, identity, memory, stream, sync, task, thread};
@@ -54,8 +56,7 @@ fn ro() -> OpenFlags {
     }
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn user_main(argc: isize, argv: *const *const u8) -> i32 {
+fn run_tests(argc: isize, argv: *const *const u8) -> i32 {
     // argv 精确数组模式下 cmdline() 是 None（没有「整条命令行」这回事）——一律走 args()。
     let mut words = unsafe { libsys::args(argc, argv) };
     let first = words.next().unwrap_or(b"");
@@ -291,6 +292,27 @@ pub extern "C" fn user_main(argc: isize, argv: *const *const u8) -> i32 {
         }
     }
 
+    /* 异步模型（§1.5）：future / await_ / cancel */
+    {
+        match boruixone::future::Future::new(|| Ok::<u64, Error>(7u64)) {
+            Ok(f) => check("future await_ -> value 7", f.await_() == Ok(7)),
+            Err(_) => check("future await_ -> value 7", false),
+        }
+        match boruixone::future::Future::new(|| Ok::<u64, Error>(1u64)) {
+            Ok(mut f) => {
+                f.cancel();
+                check("future cancel -> Interrupted", f.await_() == Err(Error::Interrupted));
+            }
+            Err(_) => check("future cancel -> Interrupted", false),
+        }
+        let fs: alloc::vec::Vec<_> = (0..2)
+            .map(|i| boruixone::future::Future::new(move || Ok::<u64, Error>(i)))
+            .filter_map(|r| r.ok())
+            .collect();
+        let got = boruixone::future::await_all(fs);
+        check("future await_all -> 2 results", got.len() == 2 && got[0] == Ok(0) && got[1] == Ok(1));
+    }
+
     /* identity */
     match identity::get() {
         Ok(id) => {
@@ -314,3 +336,5 @@ pub extern "C" fn user_main(argc: isize, argv: *const *const u8) -> i32 {
     let _ = stream::print(&mut o, "\n");
     if FAIL.load(Ordering::Relaxed) == 0 { 0 } else { 1 }
 }
+
+boruixone::main!(run_tests);
